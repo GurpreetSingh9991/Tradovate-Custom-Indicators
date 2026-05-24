@@ -1,0 +1,158 @@
+// ============================================================
+//  Auto 1H Average Scalp Range — Tradovate  (v2 — segmented)
+//  Ported from PreetFx Pine Script (Auto 1H ASR section only)
+//
+//  Each hour's lines are now discrete segments — they stop at
+//  the hour end and the next hour starts fresh, matching the
+//  TradingView behaviour exactly.
+//
+//  HOW TO INSTALL
+//  1. Code Explorer → File → New → paste → Save → Compile
+//  2. Indicators → search "auto1hASR"
+//
+//  TIMEZONE
+//  tzOffset = your UTC offset (whole hours).
+//  New York EST (winter) = -5  |  EDT (summer, Mar–Nov) = -4
+// ============================================================
+
+const predef = require('./tools/predef');
+const meta   = require('./tools/meta');
+
+class Auto1hASR {
+
+    init() {
+        this._tick     = this.contractInfo ? this.contractInfo.tickSize : 0.01;
+        this._ranges   = [];
+        this._cur      = null;
+        this._lastHour = -1;
+    }
+
+    _rnd(v) {
+        return Math.round(v / this._tick) * this._tick;
+    }
+
+    _localHour(d) {
+        var raw  = (typeof d.date === 'function') ? d.date() : d.date;
+        var utcH = new Date(raw).getUTCHours();
+        return (utcH + this.props.tzOffset + 24) % 24;
+    }
+
+    map(d) {
+        var p       = this.props;
+        var curHour = this._localHour(d);
+        var isNew   = curHour !== this._lastHour;
+
+        if (isNew) {
+            // ── Hour boundary ───────────────────────────────────
+            // 1. Finalise the completed hour → push its H-L into history
+            if (this._cur && this._cur.hi !== null && this._cur.lo !== null) {
+                var r = this._rnd(this._cur.hi - this._cur.lo);
+                if (r > 0) {
+                    this._ranges.push(r);
+                    if (this._ranges.length > p.lookback) this._ranges.shift();
+                }
+            }
+
+            // 2. Rolling average of completed hours
+            var sum = 0;
+            for (var i = 0; i < this._ranges.length; i++) sum += this._ranges[i];
+            var avgASR = this._ranges.length > 0
+                ? this._rnd(sum / this._ranges.length)
+                : 0;
+
+            // 3. Start tracking the new hour from this bar's prices
+            this._cur = {
+                open : d.open(),
+                asr  : avgASR,
+                hi   : d.high(),
+                lo   : d.low()
+            };
+            this._lastHour = curHour;
+
+            // ── KEY FIX ─────────────────────────────────────────
+            // Return NOTHING on the very first bar of each new hour.
+            // This creates a 1-bar gap that SEVERS the singleline
+            // plotter's connection to the previous hour's segment,
+            // so each hour looks like an independent horizontal line
+            // (matching TradingView's discrete line.new() segments).
+            return {};
+        }
+
+        // ── Normal bars within the hour ─────────────────────────
+        if (this._cur) {
+            // Keep expanding H/L for next hour's range calculation
+            this._cur.hi = Math.max(d.high(), this._cur.hi);
+            this._cur.lo = Math.min(d.low(),  this._cur.lo);
+
+            var open = this._cur.open;
+
+            // Use historical average when available;
+            // fall back to live H-L so something shows immediately.
+            var asr = this._cur.asr > 0
+                ? this._cur.asr
+                : this._rnd(this._cur.hi - this._cur.lo);
+
+            var result = { mid: open };
+
+            if (asr > 0) {
+                result.upper  = this._rnd(open + asr);
+                result.lower  = this._rnd(open - asr);
+                result.upper3 = this._rnd(open + asr * 0.333);
+                result.lower3 = this._rnd(open - asr * 0.333);
+            }
+
+            return result;
+        }
+
+        return {};
+    }
+}
+
+// ── Export ────────────────────────────────────────────────────────────────────
+
+module.exports = {
+    name        : 'auto1hASR',
+    description : 'Auto 1H Avg Scalp Range',
+    calculator  : Auto1hASR,
+    inputType   : meta.InputType.BARS,
+
+    params: {
+        tzOffset : { type: 'number', def: -5, restrictions: { step: 1, min: -12, max: 12 } },
+        lookback : { type: 'number', def: 5,  restrictions: { step: 1, min: 1,  max: 20  } },
+    },
+
+    plots: {
+        upper  : { title: 'ASR Upper'     },
+        lower  : { title: 'ASR Lower'     },
+        mid    : { title: 'Hour Open'     },
+        upper3 : { title: '1/3 ASR Upper' },
+        lower3 : { title: '1/3 ASR Lower' },
+    },
+
+    plotter: [
+        predef.plotters.singleline('upper'),
+        predef.plotters.singleline('lower'),
+        predef.plotters.singleline('mid'),
+        predef.plotters.singleline('upper3'),
+        predef.plotters.singleline('lower3'),
+    ],
+
+    schemeStyles: {
+        dark: {
+            upper  : { color: '#00CC88', lineWidth: 2 },
+            lower  : { color: '#00CC88', lineWidth: 2 },
+            mid    : { color: '#AAFFDD', lineWidth: 1 },
+            upper3 : { color: '#66FFBB', lineWidth: 1 },
+            lower3 : { color: '#66FFBB', lineWidth: 1 },
+        },
+        light: {
+            upper  : { color: '#007755', lineWidth: 2 },
+            lower  : { color: '#007755', lineWidth: 2 },
+            mid    : { color: '#009966', lineWidth: 1 },
+            upper3 : { color: '#33BB88', lineWidth: 1 },
+            lower3 : { color: '#33BB88', lineWidth: 1 },
+        }
+    },
+
+    tags: ['ASR', '1H', 'Scalping'],
+};
